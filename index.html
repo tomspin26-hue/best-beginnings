@@ -27,7 +27,7 @@
     * { box-sizing: border-box; }
     html { scroll-behavior: smooth; }
     body { margin: 0; background: var(--paper); color: var(--ink); font-family: "DM Sans", sans-serif; }
-    body.intro-active { overflow: hidden; }
+    body.intro-active, body.game-open { overflow: hidden; }
     button, input, textarea, select { font: inherit; }
     button { cursor: pointer; }
     img { display: block; max-width: 100%; }
@@ -198,6 +198,12 @@
     .game-cover .cover-label { position: absolute; left: 12px; top: 12px; z-index: 3; border-radius: 8px; padding: 5px 7px; color: #17305f; background: rgba(255,255,255,.85); font-size: 7px; font-weight: 800; text-transform: uppercase; letter-spacing: .7px; }
     .game-library-count { color: var(--muted); font-size: 10px; margin: -12px 0 17px; }
     .game-card .game-source { display: block; color: #9aa1b1; font-size: 8px; margin-top: 7px; }
+    .game-view { position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; background: #f7faff; }
+    .game-view-bar { flex: none; display: flex; align-items: center; gap: 12px; min-height: 60px; padding: max(8px, env(safe-area-inset-top)) 16px 8px; background: #fff; border-bottom: 1px solid var(--line); }
+    .game-view-bar button { min-height: 44px; padding: 0 15px; border: 0; border-radius: 12px; background: #eaf3ff; color: #1959bb; font-weight: 800; }
+    .game-view-bar span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 700; }
+    .game-frame-wrap { flex: 1; min-height: 0; }
+    .game-frame-wrap iframe { width: 100%; height: 100%; border: 0; background: #fff; }
     .skill-chips { display: flex; gap: 5px; flex-wrap: wrap; margin: 10px 0; }
     .skill-chips span { border-radius: 7px; padding: 4px 6px; color: #2560b8; background: #edf4ff; font-size: 8px; font-weight: 700; }
     .leaderboard-main { display: grid; grid-template-columns: 1fr 1.7fr; gap: 22px; }
@@ -1014,6 +1020,13 @@
   </div>
   <div class="toast" id="toast"></div>
   <div class="modal-wrap hidden" id="modalWrap"></div>
+  <div class="game-view hidden" id="gameView">
+    <div class="game-view-bar">
+      <button id="closeGame" type="button">← Back to games</button>
+      <span id="gameViewTitle"></span>
+    </div>
+    <div class="game-frame-wrap" id="gameFrameWrap"></div>
+  </div>
 
   <script>
     const $ = (s, root = document) => root.querySelector(s);
@@ -1254,10 +1267,64 @@
       bindPage();
       if (state.page === 'chat') requestAnimationFrame(() => { const m = $('#messages'); if (m) m.scrollTop = m.scrollHeight; });
     }
-    function navigate(page) {
-      state.page = page === 'admin' ? 'home' : page;
-      render(); window.scrollTo({ top: 0, behavior: 'smooth' }); $('#sidebar').classList.remove('open');
+    const portalPages = ['home', 'learn', 'games', 'leaderboard', 'chat', 'news'];
+    function showPortalPage(page) {
+      state.page = page;
+      $('#publicSite').classList.add('hidden');
+      $('#portalApp').classList.remove('hidden');
+      hideModal();
+      $('#sidebar').classList.remove('open');
+      render();
     }
+    function showPublicSite() {
+      hideModal();
+      $('#portalApp').classList.add('hidden');
+      $('#publicSite').classList.remove('hidden');
+    }
+    function navigate(page) {
+      const nextPage = portalPages.includes(page) ? page : 'home';
+      if (state.page !== nextPage) history.pushState({ bestBeginningsPage: nextPage }, '');
+      showPortalPage(nextPage);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    let gameButton = null;
+    function showGame(game) {
+      const frame = document.createElement('iframe');
+      frame.title = game.name;
+      frame.src = game.url;
+      frame.allow = 'autoplay; fullscreen';
+      frame.setAttribute('allowfullscreen', '');
+      $('#gameViewTitle').textContent = game.name;
+      $('#gameFrameWrap').replaceChildren(frame);
+      $('#gameView').classList.remove('hidden');
+      document.body.classList.add('game-open');
+      $('#closeGame').focus();
+    }
+    function closeGame() {
+      $('#gameView').classList.add('hidden');
+      $('#gameFrameWrap').replaceChildren();
+      document.body.classList.remove('game-open');
+      gameButton?.focus();
+    }
+    $('#closeGame').onclick = () => {
+      closeGame();
+      if (history.state?.bestBeginningsGame) history.back();
+    };
+    window.addEventListener('popstate', event => {
+      const page = event.state?.bestBeginningsPage;
+      const isPortalPage = portalPages.includes(page);
+      if (!$('#gameView').classList.contains('hidden')) closeGame();
+      if (isPortalPage) {
+        if ($('#portalApp').classList.contains('hidden') || state.page !== page) {
+          showPortalPage(page);
+          window.scrollTo({ top: 0, behavior: 'instant' });
+        }
+        if (page === 'games' && event.state.bestBeginningsGame) showGame(event.state.bestBeginningsGame);
+      } else if ($('#publicSite').classList.contains('hidden')) {
+        showPublicSite();
+        window.scrollTo({ top: 0, behavior: 'instant' });
+      }
+    });
     function bindPage() {
       $$('[data-page]').forEach(el => el.onclick = () => navigate(el.dataset.page));
       $$('[data-action]').forEach(el => el.onclick = () => handleAction(el));
@@ -1334,8 +1401,8 @@
     function handleAction(el) {
       const action = el.dataset.action;
       if (action === 'leave-portal') {
-        $('#portalApp').classList.add('hidden');
-        $('#publicSite').classList.remove('hidden');
+        history.pushState({ bestBeginningsPage: 'public' }, '');
+        showPublicSite();
         window.scrollTo({ top: 0, behavior: 'instant' });
         return;
       }
@@ -1361,7 +1428,10 @@
       if (action === 'course') showCourse(el.dataset.course);
       if (action === 'play' || action === 'daily') showQuiz(el.dataset.game || 'Daily Brain Blitz');
       if (action === 'open-game') {
-        location.href = el.dataset.gameUrl;
+        gameButton = el;
+        const game = { url: el.dataset.gameUrl, name: el.dataset.game };
+        history.pushState({ bestBeginningsPage: 'games', bestBeginningsGame: game }, '');
+        showGame(game);
       }
       if (action === 'original-game') {
         playOriginalGame(el.dataset.game, el.dataset.gameMode);
@@ -1571,12 +1641,9 @@
     }
     function hideModal() { if (activeGameTimer) { clearInterval(activeGameTimer); activeGameTimer = null; } $('#modalWrap').classList.add('hidden'); }
     function enterPortal() {
-      state.page = 'home';
-      $('#publicSite').classList.add('hidden');
-      $('#portalApp').classList.remove('hidden');
-      hideModal();
+      history.pushState({ bestBeginningsPage: 'home' }, '');
+      showPortalPage('home');
       window.scrollTo({ top: 0, behavior: 'instant' });
-      render();
       toast('Welcome to the Best Beginnings school portal.');
     }
     function showCourse(name) {
@@ -1731,7 +1798,13 @@
       welcome.classList.add('logo-complete');
       setTimeout(finishWelcome, 2300);
     };
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    const savedPage = history.state?.bestBeginningsPage;
+    if (portalPages.includes(savedPage)) {
+      showPortalPage(savedPage);
+      if (savedPage === 'games' && history.state.bestBeginningsGame) showGame(history.state.bestBeginningsGame);
+      welcomeVideo.pause();
+      finishWelcome();
+    } else if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
       finishWelcome();
     } else {
       welcomeVideo.addEventListener('ended', revealFullLogo, { once: true });
